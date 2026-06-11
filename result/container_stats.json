@@ -1,0 +1,26 @@
+{
+  "containers": [
+    {
+      "container_id": "90667d5bfcf15",
+      "container_name": "111111-component",
+      "pod_name": "example-pod-1",
+      "state": "Running",
+      "image": "registry.example.com:20202/example/image:tag time ago",
+      "created": "9 seconds ago",
+      "memory_usage_bytes": 200462336,
+      "memory_limit_bytes": 9223372036854771712,
+      "memory_usage_percent": 30
+    },
+    {
+      "container_id": "62a4ee4efb024",
+      "container_name": "1111111-component",
+      "pod_name": "another-pod-1",
+      "state": "Running",
+      "image": "registry.example.com:20202/unc/sbim:26.1.RC1_ARM.598927134244751708 16 minutes ago",
+      "created": "16 minutes ago",
+      "memory_usage_bytes": 5124227072,
+      "memory_limit_bytes": 9223372036854771712,
+      "memory_usage_percent": 60
+    }
+  ]
+}

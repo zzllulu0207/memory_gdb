@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GDB Memory Dashboard</title>
+<style>
+/* ═══════════════════════════════════════════════════════════════
+   TOKENS — Slate Enterprise Theme
+   ═══════════════════════════════════════════════════════════════ */
+:root{
+  --bg0:#0d1117; --bg1:#161b22; --bg2:#21262d; --bg3:#30363d;
+  --bd:#30363d; --bdl:#484f58; --tx:#e6edf3; --t2:#8b949e; --t3:#6e7681; --t4:#484f58;
+  --ac:#388bfd; --ac2:#1f6feb; --gn:#3fb950; --am:#d29922; --rd:#f85149;
+  --sh-sm:0 1px 3px rgba(0,0,0,0.3); --sh-md:0 4px 8px rgba(0,0,0,0.4); --sh-lg:0 8px 16px rgba(0,0,0,0.5);
+  --sw:300px; --r1:6px; --r2:10px; --r3:14px;
+  --fm:'Cascadia Code','Fira Code','JetBrains Mono','Consolas',monospace;
+  --fs:'Inter','Segoe UI','Microsoft YaHei','PingFang SC',system-ui,-apple-system,sans-serif;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+
+html,body{
+  height:100%; width:100%; font-family:var(--fs); font-size:15px; line-height:1.55;
+  background:var(--bg1); color:var(--tx); overflow:hidden;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+}
+
+/* ═══════════════════════════════════════════════════════════════
+   LAYOUT
+   ═══════════════════════════════════════════════════════════════ */
+.app{display:flex;height:100vh}
+
+/* ── SIDEBAR ─────────────────────────────────────────────────── */
+.sidebar{
+  width:var(--sw);min-width:var(--sw);background:var(--bg1);
+  border-right:1px solid var(--bd);display:flex;flex-direction:column;z-index:10;
+  box-shadow:1px 0 3px rgba(0,0,0,0.04);
+}
+.sidebar-header{
+  padding:22px 20px 18px;border-bottom:1px solid var(--bd);
+  display:flex;align-items:center;gap:12px;
+}
+.sidebar-logo{
+  width:38px;height:38px;border-radius:10px;
+  background:linear-gradient(135deg,var(--ac),var(--gn));
+  display:flex;align-items:center;justify-content:center;
+  font-size:22px;font-weight:700;color:#fff;flex-shrink:0;
+  box-shadow:0 2px 8px rgba(56,139,253,0.25);
+}
+.sidebar-title-group{display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.sidebar-title{font-size:17px;font-weight:700;color:var(--tx);letter-spacing:-0.3px}
+.sidebar-sub{font-size:12px;color:var(--t4);font-family:var(--fm);text-transform:uppercase;letter-spacing:0.5px}
+
+.sidebar-search{padding:12px 16px;border-bottom:1px solid var(--bd)}
+.sidebar-search input{
+  width:100%;padding:8px 12px 8px 34px;
+  background:var(--bg1);border:1px solid var(--bd);border-radius:var(--r1);
+  color:var(--tx);font-size:16px;font-family:var(--fm);outline:none;
+  transition:all 0.2s;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='%239ca3af'%3E%3Cpath d='M6 0a6 6 0 1 0 3.9 10.6l3.7 3.7 1.4-1.4-3.7-3.7A6 6 0 0 0 6 0Zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:10px center;
+}
+.sidebar-search input::placeholder{color:var(--t4)}
+.sidebar-search input:focus{border-color:var(--ac);box-shadow:0 0 0 3px rgba(56,139,253,0.1)}
+
+.sidebar-stats{
+  padding:10px 16px;font-size:12px;color:var(--t3);border-bottom:1px solid var(--bd);
+  display:flex;gap:20px;font-family:var(--fm);
+}
+.sidebar-stats .stat-val{color:var(--ac);font-weight:700;font-size:15px}
+
+/* Tree */
+.tree{flex:1;overflow-y:auto;padding:4px 0;scrollbar-width:thin;scrollbar-color:var(--bdl) transparent}
+.tree::-webkit-scrollbar{width:4px}.tree::-webkit-scrollbar-thumb{background:var(--bdl);border-radius:4px}
+
+.pod{cursor:pointer;display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--bg2);transition:all 0.15s;font-size:16px}
+.pod:hover{background:var(--bg1)}
+.pod.open .pod-arrow{transform:rotate(90deg);color:var(--ac)}
+.pod .pod-arrow{font-size:11px;color:var(--t4);width:14px;transition:transform 0.2s;flex-shrink:0}
+.pod .pod-icon{font-size:15px;flex-shrink:0;opacity:0.6}
+.pod .pod-name{font-weight:600;color:var(--t2);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pod.open .pod-name{color:var(--tx)}
+.pod .pod-badge{font-size:11px;color:var(--t4);background:var(--bg1);padding:2px 8px;border-radius:10px;font-family:var(--fm);flex-shrink:0;border:1px solid var(--bd)}
+
+.pod-kids{display:none}.pod-kids.open{display:block}
+
+.ctr-row{
+  display:flex;align-items:center;gap:6px;padding:6px 16px 6px 38px;
+  border-bottom:1px solid var(--bg2);cursor:pointer;transition:all 0.15s;font-size:12px;
+}
+.ctr-row:hover{background:var(--bg1)}
+.ctr-row.active{background:rgba(56,139,253,0.06);border-left:3px solid var(--ac)}
+.ctr-row .ctr-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.ctr-row .ctr-icon{font-size:12px;flex-shrink:0;opacity:0.5}
+.ctr-row .ctr-name{color:var(--t3);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--fm)}
+.ctr-row.active .ctr-name{color:var(--ac);font-weight:600}
+.ctr-row .ctr-mem{color:var(--t4);font-family:var(--fm);font-size:11px;flex-shrink:0}
+
+/* ── MAIN ────────────────────────────────────────────────────── */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden;background:var(--bg1)}
+
+.topbar{
+  padding:12px 28px;border-bottom:1px solid var(--bd);background:var(--bg0);
+  display:flex;align-items:center;gap:14px;flex-shrink:0;box-shadow:var(--sh-sm);
+}
+.topbar-title{font-size:16px;font-weight:600;letter-spacing:-0.2px;color:var(--t2);flex:1}
+.topbar-title .accent{color:var(--ac);font-weight:700}
+
+.btn{
+  padding:6px 16px;border-radius:var(--r1);border:1px solid var(--bd);background:var(--bg0);
+  color:var(--t3);cursor:pointer;font-size:12px;font-family:var(--fs);font-weight:500;
+  transition:all 0.2s;display:flex;align-items:center;gap:5px;
+}
+.btn:hover{background:var(--bg1);border-color:var(--bdl);color:var(--tx)}
+.btn-back{color:var(--ac);border-color:rgba(56,139,253,0.2);background:rgba(56,139,253,0.04)}
+.btn-back:hover{background:rgba(56,139,253,0.08);color:var(--ac2)}
+
+/* Summary cards */
+.cards-row{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:20px 28px;flex-shrink:0}
+.stat-card{
+  background:var(--bg0);border:1px solid var(--bd);border-radius:var(--r2);
+  padding:20px 24px;position:relative;overflow:hidden;transition:all 0.2s;box-shadow:var(--sh-sm);
+}
+.stat-card:hover{box-shadow:var(--sh-md);transform:translateY(-1px)}
+.stat-card::before{content:'';position:absolute;top:0;left:0;width:4px;height:100%;border-radius:4px 0 0 4px;background:var(--ac)}
+.stat-card:nth-child(2)::before{background:var(--ac2)}
+.stat-card:nth-child(3)::before{background:var(--gn)}
+.stat-card .stat-icon{font-size:28px;margin-bottom:10px;opacity:0.8}
+.stat-card .stat-label{font-size:12px;text-transform:uppercase;letter-spacing:1.2px;color:var(--t4);margin-bottom:8px;font-weight:500}
+.stat-card .stat-value{font-size:36px;font-weight:800;font-family:var(--fm);color:var(--tx);letter-spacing:-0.5px}
+.stat-card .stat-sub{font-size:12px;color:var(--t4);margin-top:4px;font-family:var(--fm)}
+
+/* Content area */
+.content-area{flex:1;overflow-y:auto;padding:0 28px 28px;scrollbar-width:thin;scrollbar-color:var(--bdl) transparent}
+.content-area::-webkit-scrollbar{width:4px}.content-area::-webkit-scrollbar-thumb{background:var(--bdl);border-radius:4px}
+
+/* ── OVERVIEW TABLE ─────────────────────────────────────────── */
+.section-label{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1.2px;color:var(--ac);padding:4px 0 14px;border-bottom:1px solid var(--bd);margin-bottom:14px}
+
+.data-table{width:100%;border-collapse:collapse;font-size:16px;background:var(--bg0);border-radius:var(--r2);overflow:hidden;box-shadow:var(--sh-sm);border:1px solid var(--bd)}
+.data-table thead th{text-align:left;padding:11px 16px;color:var(--t4);font-size:12px;text-transform:uppercase;letter-spacing:0.8px;font-weight:600;border-bottom:1px solid var(--bd);position:sticky;top:0;background:var(--bg0);z-index:2}
+.data-table tbody td{padding:10px 16px;border-bottom:1px solid var(--bg2);font-family:var(--fm);color:var(--t2)}
+.data-table tbody tr:last-child td{border-bottom:none}
+.data-table tbody tr{cursor:pointer;transition:all 0.15s}
+.data-table tbody tr:hover{background:rgba(56,139,253,0.06)}
+
+.state-badge{display:inline-block;padding:3px 10px;border-radius:10px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;font-family:var(--fm)}
+.state-badge.running{background:rgba(16,185,129,0.12);color:var(--gn);border:1px solid rgba(16,185,129,0.3)}
+.state-badge.exited{background:rgba(245,158,11,0.12);color:var(--am);border:1px solid rgba(245,158,11,0.3)}
+.state-badge.crashloopbackoff,.state-badge.error{background:rgba(239,68,68,0.12);color:var(--rd);border:1px solid rgba(239,68,68,0.25)}
+
+.mem-compact{display:flex;align-items:center;gap:10px}
+.mem-track{width:90px;height:6px;background:var(--bg2);border-radius:10px;overflow:hidden;flex-shrink:0}
+.mem-fill{height:100%;border-radius:10px;transition:width 0.5s ease}
+.mem-fill.high{background:var(--rd)}.mem-fill.mid{background:var(--am)}.mem-fill.low{background:var(--ac)}
+.mem-text{font-family:var(--fm);font-size:12px;color:var(--t3)}
+
+/* ── DETAIL HEADER ──────────────────────────────────────────── */
+.detail-header{background:var(--bg0);border:1px solid var(--bd);border-radius:var(--r2);padding:20px 24px;margin-bottom:16px;display:flex;align-items:center;gap:24px;flex-wrap:wrap;box-shadow:var(--sh-sm)}
+.detail-header .dh-item{display:flex;flex-direction:column;gap:4px}
+.detail-header .dh-label{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--t4);font-weight:600}
+.detail-header .dh-value{font-family:var(--fm);font-weight:600;font-size:16px;color:var(--t2)}
+.detail-header .dh-value.accent{color:var(--ac);font-size:15px}
+.detail-header .dh-value.green{color:var(--gn)}.detail-header .dh-value.amber{color:var(--am)}.detail-header .dh-value.red{color:var(--rd)}
+.detail-mem{display:flex;align-items:center;gap:10px}
+.detail-mem .mem-track{width:140px;height:8px}
+
+/* Process summary */
+.proc-summary{display:flex;align-items:center;gap:20px;margin-bottom:14px;padding:12px 18px;background:var(--bg0);border-radius:var(--r1);border:1px solid var(--bd);box-shadow:var(--sh-sm)}
+.proc-summary .ps-val{color:var(--ac);font-weight:700;font-family:var(--fm);font-size:15px}
+.proc-summary input{margin-left:auto;padding:7px 14px;background:var(--bg1);border:1px solid var(--bd);border-radius:var(--r1);color:var(--tx);font-size:12px;font-family:var(--fm);outline:none;width:180px;transition:all 0.2s}
+.proc-summary input:focus{border-color:var(--ac);box-shadow:0 0 0 3px rgba(56,139,253,0.1)}
+
+/* ── PROCESS CARDS ──────────────────────────────────────────── */
+.process-card{background:var(--bg0);border:1px solid var(--bd);border-radius:var(--r2);margin-bottom:8px;overflow:hidden;transition:all 0.2s;box-shadow:var(--sh-sm)}
+.process-card:hover{border-color:var(--bdl)}
+.process-card.expanded{border-color:var(--ac);box-shadow:0 0 0 1px rgba(56,139,253,0.15),0 4px 16px rgba(56,139,253,0.08)}
+
+.process-head{display:flex;align-items:center;gap:12px;padding:12px 18px;cursor:pointer;user-select:none;transition:background 0.15s}
+.process-head:hover{background:var(--bg1)}
+.process-head .ph-arrow{font-size:12px;color:var(--t4);width:16px;transition:all 0.2s;text-align:center}
+.process-card.expanded .ph-arrow{transform:rotate(90deg);color:var(--ac)}
+.process-head .ph-pid{font-family:var(--fm);font-size:12px;font-weight:700;color:var(--ac);min-width:70px;background:rgba(56,139,253,0.06);padding:3px 8px;border-radius:4px;text-align:center}
+.process-head .ph-comm{font-family:var(--fm);font-size:15px;font-weight:600;color:var(--tx);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.process-head .ph-mem{font-size:12px;color:var(--t3);font-family:var(--fm);display:flex;align-items:center;gap:8px}
+
+.process-body{display:none;border-top:1px solid var(--bd)}
+.process-card.expanded .process-body{display:block;animation:fadeIn 0.2s ease}
+@keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
+
+/* Arena section */
+.arena-block{padding:16px 20px}
+.arena-title{font-size:12px;font-weight:600;letter-spacing:0.5px;color:var(--ac);margin-bottom:12px;display:flex;align-items:center;gap:10px}
+.arena-title::after{content:'';flex:1;height:1px;background:var(--bd)}
+
+.arena-table{width:100%;border-collapse:collapse;font-size:16px}
+.arena-table thead th{text-align:left;padding:8px 12px;color:var(--t4);font-size:11px;text-transform:uppercase;letter-spacing:0.6px;font-weight:600;border-bottom:1px solid var(--bd)}
+.arena-table tbody td{padding:7px 12px;border-bottom:1px solid var(--bg2);font-family:var(--fm)}
+.arena-table tbody tr:hover{background:var(--bg1)}
+.arena-table tbody tr.total td{border-top:2px solid var(--ac);font-weight:700;color:var(--ac);background:rgba(56,139,253,0.03)}
+
+.arena-mini-bar{display:flex;align-items:center;gap:6px}
+.arena-mini-track{width:60px;height:4px;background:var(--bg2);border-radius:10px;overflow:hidden}
+.arena-mini-fill{height:100%;border-radius:10px;transition:width 0.4s ease}
+.arena-mini-fill.high{background:var(--rd)}.arena-mini-fill.mid{background:var(--am)}.arena-mini-fill.low{background:var(--ac)}
+
+/* Partition */
+.partition-block{padding:0 20px 16px}
+.partition-toggle{font-size:12px;font-weight:600;color:var(--t3);margin-bottom:6px;cursor:pointer;display:flex;align-items:center;gap:8px;transition:color 0.15s;padding:6px 10px;border-radius:6px}
+.partition-toggle:hover{color:var(--ac);background:var(--bg1)}
+.partition-toggle .pt-arrow{font-size:11px;transition:transform 0.2s;color:var(--t4)}
+.partition-toggle.open .pt-arrow{transform:rotate(90deg);color:var(--ac)}
+.partition-toggle.open{color:var(--ac)}
+.partition-content{display:none;margin-top:6px}
+.partition-content.open{display:block;animation:fadeIn 0.2s ease}
+.partition-pre{background:var(--bg1);border:1px solid var(--bd);border-radius:var(--r1);padding:16px 18px;font-family:var(--fm);font-size:12px;line-height:1.6;color:var(--t2);white-space:pre-wrap;overflow-x:auto;max-height:500px;overflow-y:auto}
+.partition-pre::-webkit-scrollbar{width:4px;height:4px}.partition-pre::-webkit-scrollbar-thumb{background:var(--bdl);border-radius:4px}
+
+/* ═══════════════════════════════════════════════════════════════
+   STATES
+   ═══════════════════════════════════════════════════════════════ */
+.loading-state,.empty-state,.error-state{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:100px 20px;color:var(--t4);gap:14px;font-size:15px}
+.error-state{color:var(--rd)}
+.empty-icon{font-size:44px;opacity:0.2}
+
+.spinner{width:28px;height:28px;border:2px solid var(--bd);border-top:2px solid var(--ac);border-radius:50%;animation:spin 0.6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ═══════════════════════════════════════════════════════════════
+   RESPONSIVE
+   ═══════════════════════════════════════════════════════════════ */
+@media(max-width:900px){.cards-row{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:768px){
+  .sidebar{width:260px;min-width:260px}
+  .cards-row{grid-template-columns:1fr 1fr;gap:10px;padding:14px 16px}
+  .stat-card{padding:14px 16px}.stat-card .stat-value{font-size:26px}
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- ═══════════════════════════════════════════════════════════
+       SIDEBAR
+       ═══════════════════════════════════════════════════════════ -->
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-logo">◈</div>
+      <div class="sidebar-title-group">
+        <div class="sidebar-title">GDB MEMORY</div>
+        <div class="sidebar-sub">Dashboard</div>
+      </div>
+    </div>
+
+    <div class="sidebar-search">
+      <input type="text" id="s" placeholder="Search POD / container...">
+    </div>
+
+    <div class="sidebar-stats">
+      <span>PODs <span class="stat-val" id="sp">—</span></span>
+      <span>Containers <span class="stat-val" id="sc">—</span></span>
+    </div>
+
+    <div class="tree" id="tree">
+      <div class="loading-state"><div class="spinner"></div>Loading...</div>
+    </div>
+  </aside>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       MAIN
+       ═══════════════════════════════════════════════════════════ -->
+  <main class="main">
+    <div class="topbar">
+      <div class="topbar-title">◆ <span class="accent" id="ttl">Cluster Overview</span></div>
+      <button class="btn btn-back" id="btnBack" style="display:none" onclick="showOverview()">← Overview</button>
+      <button class="btn" onclick="location.reload()">↻ Refresh</button>
+    </div>
+
+    <div class="cards-row" id="cards">
+      <div class="stat-card">
+        <div class="stat-icon">⬡</div>
+        <div class="stat-label">Total PODs</div>
+        <div class="stat-value" id="cp">—</div>
+        <div class="stat-sub">active namespaces</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">📦</div>
+        <div class="stat-label">Total Containers</div>
+        <div class="stat-value" id="cc">—</div>
+        <div class="stat-sub" id="cr">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-icon">💾</div>
+        <div class="stat-label">Memory Usage</div>
+        <div class="stat-value" id="cm">—</div>
+        <div class="stat-sub" id="cms">—</div>
+      </div>
+    </div>
+
+    <div class="content-area" id="dv"></div>
+  </main>
+</div>
+
+<script>
+var ALL=[], POD={}, SPODS=[], _CID=null, _META=null, _PROCS=[];
+var CACHE={};
+
+function F(b){if(b==null||isNaN(b))return'—';if(b>=1073741824)return(b/1073741824).toFixed(2)+' GiB';if(b>=1048576)return(b/1048576).toFixed(2)+' MiB';if(b>=1024)return(b/1024).toFixed(2)+' KiB';return b+' B'}
+function P(v){if(v==null||isNaN(v))return'—';return v.toFixed(1)+'%'}
+function E(s){var d=document.createElement('div');d.textContent=String(s);return d.innerHTML}
+function D(s){return String(s).replace(/'/g,"\\'")}
+function memCls(p){return p>=80?'high':p>=60?'mid':'low'}
+function memClr(p){return p>=80?'var(--rd)':p>=60?'var(--am)':'var(--gn)'}
+
+function showOverview(){
+  _CID=null;_META=null;_PROCS=[];
+  document.getElementById('ttl').textContent='Cluster Overview';
+  document.getElementById('btnBack').style.display='none';
+  document.getElementById('cards').style.display='grid';
+  renderOverview();
+  var s=document.querySelectorAll('.ctr-row.active');for(var i=0;i<s.length;i++)s[i].classList.remove('active');
+}
+
+function showDetail(cid, meta){
+  _CID=cid;_META=meta;
+  document.getElementById('ttl').textContent=meta.container_name||'Container';
+  document.getElementById('btnBack').style.display='';
+  document.getElementById('cards').style.display='none';
+  var s=document.querySelectorAll('.ctr-row.active');for(var i=0;i<s.length;i++)s[i].classList.remove('active');
+  var el=document.querySelector('.ctr-row[data-cid="'+D(cid)+'"]');if(el)el.classList.add('active');
+  document.getElementById('dv').innerHTML='<div class="loading-state"><div class="spinner"></div>Loading container data...</div>';
+
+  var mp=meta.memory_usage_percent||0, mc=memCls(mp);
+  var st=meta.state||'—', sc='';if(st==='Running')sc='green';else if(st==='Exited')sc='amber';else sc='red';
+  var h='';
+  h+='<div class="detail-header">';
+  h+='<div class="dh-item"><span class="dh-label">Container</span><span class="dh-value accent">'+E(meta.container_name||'—')+'</span></div>';
+  h+='<div class="dh-item"><span class="dh-label">ID</span><span class="dh-value" style="font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis" title="'+E(meta.container_id||'')+'">'+E((meta.container_id||'').substring(0,20)+'…')+'</span></div>';
+  h+='<div class="dh-item"><span class="dh-label">Pod</span><span class="dh-value">'+E(meta.pod_name||'—')+'</span></div>';
+  h+='<div class="dh-item"><span class="dh-label">State</span><span class="dh-value '+sc+'">'+E(st)+'</span></div>';
+  h+='<div class="dh-item"><span class="dh-label">Image</span><span class="dh-value" style="font-size:12px;max-width:180px;overflow:hidden;text-overflow:ellipsis">'+E(meta.image||'—')+'</span></div>';
+  h+='<div class="dh-item" style="flex:1;min-width:200px"><span class="dh-label">Memory</span><div class="detail-mem"><div class="mem-track"><div class="mem-fill '+mc+'" style="width:'+Math.min(mp,100)+'%"></div></div><span class="dh-value">'+F(meta.memory_usage_bytes)+' / '+F(meta.memory_limit_bytes)+' <span style="color:'+memClr(mp)+'">('+P(mp)+')</span></span></div></div>';
+  h+='</div>';
+  h+='<div class="proc-summary">Processes: <span class="ps-val" id="pc2">—</span> &nbsp;│&nbsp; Memory: <span class="ps-val" id="pm2">—</span> &nbsp;│&nbsp; Arenas: <span class="ps-val" id="pa2">—</span><input type="text" id="flt2" placeholder="Filter by PID / name..."></div>';
+  h+='<div id="pvp"></div>';
+  document.getElementById('dv').innerHTML=h;
+
+  document.getElementById('flt2').addEventListener('input',function(){
+    var v=this.value.trim().toLowerCase();
+    _PROCS=v?_ALL.filter(function(p){return p.pid.indexOf(v)>=0||p.comm.toLowerCase().indexOf(v)>=0}):_ALL;
+    renderProcs();
+  });
+
+  if(CACHE[cid]){_PROCS=CACHE[cid];renderProcs();return}
+  fetch('result/'+encodeURIComponent(cid)+'.json').then(function(r){if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(function(d){
+    _PROCS=d.processes||[];CACHE[cid]=_PROCS;_ALL=_PROCS;renderProcs();
+  }).catch(function(e){document.getElementById('pvp').innerHTML='<div class="error-state"><span style="font-size:24px">⚠</span>Failed: '+E(e.message)+'</div>'});
+}
+
+function renderProcs(){
+  var h='';
+  for(var i=0;i<_PROCS.length;i++){
+    var p=_PROCS[i], ta=null, nt=[];
+    for(var j=0;j<p.arena.length;j++){if(p.arena[j].name==='Total')ta=p.arena[j];else nt.push(p.arena[j])}
+    var ts=ta?ta.system_bytes:0, tu=ta?ta.in_use_bytes:0, up=ts>0?tu/ts*100:0, mc=memCls(up), tc=memClr(up);
+    var ar='';
+    for(var j=0;j<nt.length;j++){
+      var a=nt[j], ap=a.system_bytes>0?a.in_use_bytes/a.system_bytes*100:0, ac=memCls(ap), co=memClr(ap);
+      ar+='<tr><td style="color:var(--t3)">'+E(a.name)+'</td><td>'+F(a.system_bytes)+'</td><td>'+F(a.in_use_bytes)+'</td><td style="color:'+co+';font-weight:600">'+P(ap)+'</td><td><div class="arena-mini-bar"><div class="arena-mini-track"><div class="arena-mini-fill '+ac+'" style="width:'+Math.min(ap,100)+'%"></div></div></div></td></tr>';
+    }
+    ar+='<tr class="total"><td>◆ Total</td><td>'+F(ts)+'</td><td>'+F(tu)+'</td><td style="color:'+tc+';font-weight:700">'+P(up)+'</td><td><div class="arena-mini-bar"><div class="arena-mini-track"><div class="arena-mini-fill '+mc+'" style="width:'+Math.min(up,100)+'%"></div></div></div></td></tr>';
+    if(ta&&(ta.max_mmap_regions!=null||ta.max_mmap_bytes!=null)){
+      ar+='<tr style="font-size:12px;color:var(--t4)"><td colspan="5">max_mmap_regions: <span style="color:var(--t3)">'+(ta.max_mmap_regions!=null?ta.max_mmap_regions:'—')+'</span> │ max_mmap_bytes: <span style="color:var(--t3)">'+F(ta.max_mmap_bytes)+'</span></td></tr>';
+    }
+    var ph='';
+    if(p.partition&&typeof p.partition==='object'){
+      ph+='<div class="partition-block"><div class="arena-title">Partition 分区信息</div>';
+      var ks=Object.keys(p.partition);
+      for(var j=0;j<ks.length;j++){
+        var k=ks[j], v=String(p.partition[k]||''), tid=p.pid+'_'+j;
+        var ptMatch=v.match(/PT\s+Name\s+([A-Za-z_][^\s]*)/);
+        var label='分区'+E(k);
+        if(ptMatch) label+=' — '+E(ptMatch[1]);
+        ph+='<div class="partition-toggle" id="pt-'+tid+'" onclick="var c=document.getElementById(\'ppc-'+tid+'\');var t=this;if(c){c.classList.toggle(\'open\');t.classList.toggle(\'open\')}"><span class="pt-arrow">▶</span> '+label+'</div><div class="partition-content" id="ppc-'+tid+'"><div class="partition-pre">'+E(v)+'</div></div>';
+      }
+      ph+='</div>';
+    }
+    h+='<div class="process-card" id="pc-'+p.pid+'"><div class="process-head" onclick="var c=document.getElementById(\'pc-'+D(p.pid)+'\');if(c)c.classList.toggle(\'expanded\')"><span class="ph-arrow">▶</span><span class="ph-pid">PID '+E(p.pid)+'</span><span class="ph-comm">'+E(p.comm)+'</span><span class="ph-mem"><span>'+F(ts)+'</span><span style="font-size:12px;color:'+tc+'">'+P(up)+'</span></span></div><div class="process-body"><div class="arena-block"><div class="arena-title">Arena Memory</div><table class="arena-table"><thead><tr><th>Name</th><th>System</th><th>In Use</th><th>Usage %</th><th></th></tr></thead><tbody>'+ar+'</tbody></table></div>'+ph+'</div></div>';
+  }
+  document.getElementById('pvp').innerHTML=h||'<div class="empty-state"><span class="empty-icon">📭</span>No processes found</div>';
+  document.getElementById('pc2').textContent=_PROCS.length;
+  var tm=0;for(var i=0;i<_PROCS.length;i++){for(var j=0;j<_PROCS[i].arena.length;j++){if(_PROCS[i].arena[j].name==='Total'){tm+=_PROCS[i].arena[j].system_bytes;break}}}
+  document.getElementById('pm2').textContent=F(tm);
+  var as=0;for(var i=0;i<_PROCS.length;i++)as+=_PROCS[i].arena.length;document.getElementById('pa2').textContent=as;
+}
+
+function renderOverview(){
+  var T=ALL.length,r=0,tm=0,tl=0;
+  for(var i=0;i<T;i++){if(ALL[i].state==='Running')r++;tm+=ALL[i].memory_usage_bytes||0;tl+=ALL[i].memory_limit_bytes||0}
+  document.getElementById('cp').textContent=SPODS.length;document.getElementById('cc').textContent=T;
+  document.getElementById('cr').textContent=r+' Running';
+  document.getElementById('cm').textContent=F(tm);document.getElementById('cms').textContent='of '+F(tl)+' limit';
+  document.getElementById('sp').textContent=SPODS.length;document.getElementById('sc').textContent=T;
+  renderTree();renderTable(ALL);
+}
+
+function renderTree(q){
+  q=(q||'').trim().toLowerCase();var h='';
+  for(var pi=0;pi<SPODS.length;pi++){
+    var pod=SPODS[pi], cl=POD[pod]||[], pm=0;
+    if(q){var fc=[];for(var i=0;i<cl.length;i++){if(cl[i].container_name.toLowerCase().indexOf(q)>=0||cl[i].container_id.indexOf(q)>=0)fc.push(cl[i])}cl=fc;if(pod.toLowerCase().indexOf(q)<0&&cl.length===0)continue}
+    for(var i=0;i<cl.length;i++)pm+=cl[i].memory_usage_bytes||0;
+    h+='<div><div class="pod" onclick="var k=this.nextElementSibling;if(k){k.classList.toggle(\'open\');this.classList.toggle(\'open\')}"><span class="pod-arrow">▶</span><span class="pod-icon">⬡</span><span class="pod-name">'+E(pod)+'</span><span class="pod-badge">'+cl.length+'c / '+F(pm)+'</span></div><div class="pod-kids">';
+    for(var i=0;i<cl.length;i++){
+      var c=cl[i], mp=c.memory_usage_percent||0, dc=memClr(mp);
+      h+='<div class="ctr-row" data-cid="'+D(c.container_id)+'" onclick="showDetail(\''+D(c.container_id)+'\',{container_id:\''+D(c.container_id)+'\',container_name:\''+D(c.container_name)+'\',pod_name:\''+D(c.pod_name)+'\',state:\''+D(c.state)+'\',image:\''+D(c.image||'')+'\',memory_usage_bytes:'+(c.memory_usage_bytes||0)+',memory_limit_bytes:'+(c.memory_limit_bytes||0)+',memory_usage_percent:'+(c.memory_usage_percent||0)+'})"><span class="ctr-dot" style="background:'+dc+'"></span><span class="ctr-icon">📦</span><span class="ctr-name" title="'+E(c.container_id)+'">'+E(c.container_name)+'</span><span class="ctr-mem">'+F(c.memory_usage_bytes)+'</span></div>';
+    }
+    h+='</div></div>';
+  }
+  document.getElementById('tree').innerHTML=h||'<div class="empty-state"><span class="empty-icon">🔍</span>No results</div>';
+  if(!q&&SPODS.length>0){var f=document.querySelector('.pod');if(f)f.click()}
+}
+
+function renderTable(cl){
+  var r='';
+  for(var i=0;i<cl.length;i++){
+    var c=cl[i], mp=c.memory_usage_percent||0, mc=memCls(mp);
+    var sc=(c.state||'').toLowerCase().replace(/[^a-z]/g,'');
+    r+='<tr onclick="showDetail(\''+D(c.container_id)+'\',{container_id:\''+D(c.container_id)+'\',container_name:\''+D(c.container_name)+'\',pod_name:\''+D(c.pod_name)+'\',state:\''+D(c.state)+'\',image:\''+D(c.image||'')+'\',memory_usage_bytes:'+(c.memory_usage_bytes||0)+',memory_limit_bytes:'+(c.memory_limit_bytes||0)+',memory_usage_percent:'+(c.memory_usage_percent||0)+'})">';
+    r+='<td style="font-weight:600">'+E(c.container_name)+'</td>';
+    r+='<td style="color:var(--t3)">'+E(c.pod_name)+'</td>';
+    r+='<td><span class="state-badge '+sc+'">'+E(c.state)+'</span></td>';
+    r+='<td style="color:var(--t3);font-size:12px">'+E(c.image)+'</td>';
+    r+='<td><div class="mem-compact"><div class="mem-track"><div class="mem-fill '+mc+'" style="width:'+Math.min(mp,100)+'%"></div></div><span class="mem-text">'+F(c.memory_usage_bytes)+' / '+F(c.memory_limit_bytes)+'</span></div></td>';
+    r+='<td style="color:var(--t4);font-size:12px">'+E(c.created)+'</td></tr>';
+  }
+  document.getElementById('dv').innerHTML='<div class="section-label">All Containers</div><table class="data-table"><thead><tr><th>Container Name</th><th>POD</th><th>State</th><th>Image</th><th>Memory</th><th>Created</th></tr></thead><tbody>'+r+'</tbody></table>'+(r?'':'<div class="empty-state"><span class="empty-icon">📭</span>No containers to display</div>');
+}
+
+fetch('result/container_stats.json').then(function(r){return r.json()}).then(function(d){
+  ALL=d.containers||[];POD={};
+  for(var i=0;i<ALL.length;i++){var p=ALL[i].pod_name||'unknown';if(!POD[p])POD[p]=[];POD[p].push(ALL[i])}
+  SPODS=Object.keys(POD).sort();renderOverview();
+  var t=null;
+  document.getElementById('s').addEventListener('input',function(){
+    clearTimeout(t);var self=this;t=setTimeout(function(){
+      var v=self.value;renderTree(v);
+      if(v){var q=v.toLowerCase();renderTable(ALL.filter(function(c){return c.container_name.toLowerCase().indexOf(q)>=0||c.pod_name.toLowerCase().indexOf(q)>=0||c.container_id.indexOf(q)>=0}))}
+      else renderTable(ALL);
+    },200);
+  });
+}).catch(function(e){document.getElementById('dv').innerHTML='<div class="error-state"><span style="font-size:24px">⚠</span>Load failed: '+E(e.message)+'</div>'});
+</script>
+</body>
+</html>
